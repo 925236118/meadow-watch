@@ -20,7 +20,7 @@ func run() -> void:
 	Input.parse_input_event(key)
 	await process_frame
 	check(game.selected_tool=="harvest","hotkey selects harvest tool")
-	var click: InputEventMouseButton=InputEventMouseButton.new();click.button_index=MOUSE_BUTTON_LEFT;click.pressed=true;click.position=Vector2(391,406)
+	var click: InputEventMouseButton=InputEventMouseButton.new();click.button_index=MOUSE_BUTTON_LEFT;click.pressed=true;click.position=game.farm.get_global_transform()*Vector2(351,240)
 	click.global_position=click.position
 	Input.parse_input_event(click)
 	await process_frame
@@ -31,8 +31,12 @@ func run() -> void:
 	Input.parse_input_event(click);await process_frame
 	game._menu("shop")
 	var visible_text: String=""
-	for child: Node in game.modal_body.get_children():
+	var crop_cards := 0
+	for child in game.modal_body.find_children("*","Control",true,false):
 		if child is Label or child is Button: visible_text+=child.text+"\n"
+		if child is Button and child.size==Vector2(152,228) and child.get_child(0) is TextureRect:
+			crop_cards+=1
+	check(crop_cards==8,"eight illustrated crop cards use the requested 2:3 ratio")
 	check(visible_text.contains("当前金币：90") and visible_text.contains("当前矿石：0") and visible_text.contains("持有 2 颗"),"shop displays holdings")
 	game._shop_page("tools");await process_frame
 	var tool_text: String=""
@@ -104,8 +108,8 @@ func run() -> void:
 	check(game.state.delivered,"UI activity plus order delivery works")
 	game._menu("rest");game._rest();await process_frame
 	check(game.state.day==2 and game.state.ap==10,"rest dialog advances turn")
-	game.state.evidence=20;game._expose(0);await process_frame
-	check(game.shade.visible and game.state.outcome=="good_media","ending appears in UI")
+	game.state.campaign.rent_paid=true;game.state.village.chains=["pollution","workers","land"];game._expose(0);await process_frame
+	check(game.shade.visible and game.state.campaign.expelled and game.state.outcome.is_empty(),"village assembly appears and play continues")
 	game.music.stop();game.effect.stop();game.queue_free();await process_frame
 	print("[RESULT] UI smoke failures: %d"%failures)
 	quit(0 if failures==0 else 1)

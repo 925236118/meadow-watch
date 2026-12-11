@@ -2,14 +2,8 @@ extends Control
 const State = preload("res://scripts/farm_state.gd")
 const View = preload("res://scripts/farm_view.gd")
 const FONT: Font = preload("res://assets/fonts/NotoSansCJKsc-Regular.otf")
-const ICONS: Texture2D = preload("res://assets/ui/UI Sprites/Icons/All Icons.png")
-const CROP_ITEMS: Texture2D = preload("res://assets/sprites/Objects/Items/Farming Plants items.png")
-const TOOL_ITEMS: Texture2D = preload("res://assets/sprites/Objects/Items/tools and meterials.png")
-const ALL_ITEMS: Texture2D = preload("res://assets/sprites/Objects/Items/All items.png")
-const FISH_ICON: Texture2D = preload("res://assets/icons/fishing.svg")
-const FISH_ITEM: Texture2D = preload("res://assets/icons/fish.svg")
-const COOK_ICON: Texture2D = preload("res://assets/icons/cooking.svg")
-const BAG_ICON: Texture2D = preload("res://assets/icons/backpack.svg")
+const ART := "res://assets/field_guide/"
+const CROPS_ART := ["carrot", "cabbage", "corn", "pumpkin", "eggplant", "wheat", "turnip", "cucumber"]
 const Village=preload("res://scripts/village_rules.gd")
 var state: RefCounted = State.new()
 var farm: Control
@@ -17,17 +11,14 @@ var village_map: Control
 var current_map: String="farm"
 var map_button: Button
 var village_bar: Control
+var rent_label: Label
 var focus_person: int=-1
 var hud: Label
 var status: Label
-var hint: Label
-var news: Label
-var progress: ProgressBar
-var order_labels: Array[Label] = []
-var order_buttons: Array[Button] = []
 var tool_buttons: Array[Button] = []
-var activity_buttons: Array[Button] = []
 var selected_tool: String = "auto"
+var cursor_tool: String = "auto"
+const TOOL_ART := {"till":"hoe","plant":"seeds","water":"can","harvest":"sickle"}
 var selected_seed: int = 0
 var modal: Control
 var modal_title: Label
@@ -48,14 +39,18 @@ var shop_tab: String = "seeds"
 var selected_person: int=0
 var selected_mail: int=-1
 var weather_label: Label
-var event_label: Label
 var mail_button: Button
 var hover_label: Label
 
 func _ready() -> void:
 	get_tree().auto_accept_quit=false
 	capture = OS.get_cmdline_user_args().has("--capture")
-	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	if DisplayServer.get_name() != "headless":
+		Input.set_custom_mouse_cursor(preload("res://assets/field_guide/pointer.svg"), Input.CURSOR_ARROW, Vector2(1,1))
+		Input.set_custom_mouse_cursor(preload("res://assets/field_guide/hand.svg"), Input.CURSOR_POINTING_HAND, Vector2(12,2))
+		Input.set_custom_mouse_cursor(preload("res://assets/field_guide/target.svg"), Input.CURSOR_CROSS, Vector2(15,15))
+		Input.set_custom_mouse_cursor(preload("res://assets/field_guide/blocked.svg"), Input.CURSOR_FORBIDDEN, Vector2(15,15))
 	_build()
 	state.changed.connect(_refresh)
 	state.message.connect(_message)
@@ -69,114 +64,120 @@ func _ready() -> void:
 	effect.stream=load("res://assets/audio/action.wav"); effect.volume_db=-15
 	if capture: _capture.call_deferred()
 	else:
-		_story("麦野守望 · 春天的第一封信", "你继承了村外的小农场。黎明工业想买下整片土地，你拒绝了。\n\n村长：别急，先把日子过好。每天有 10 点行动力，收获、钓鱼、交付订单都能帮你站稳脚跟。\n\n小林：从第 4 天起留意异常，在第 25 天结束前收集 20 份证据，公开真相。\n\n先试试：直接点击闪光的胡萝卜 → 去订单板看看。\n\n作物需要浇水，并在结束一天时生长。每晚维护费 8 金币。")
+		_story("春租契约", "木门上挂着一把新钥匙。你租下了麦野村外的农场，契纸约定第 25 天日落时交 300 金。\n\n第一茬胡萝卜已经熟了。摘下它，到订单簿交货；也可以把收成放进背包出售。\n\n收好契纸时，你发现背面还有一行被划掉的小字。村里的人，也许认得这笔迹。")
 
 func _panel(rect: Rect2, parent: Node=self, color: String="243e32") -> Panel:
 	var p: Panel=Panel.new(); parent.add_child(p);p.position=rect.position;p.size=rect.size
-	var s: StyleBoxFlat=StyleBoxFlat.new();s.bg_color=Color(color);s.border_color=Color("61745a");s.set_border_width_all(1);s.set_corner_radius_all(12)
+	var s := StyleBoxFlat.new()
+	s.bg_color = Color("faf5e7") if color=="283e31" else Color("edead8")
+	if color=="1c3429": s.bg_color = Color("344b3d")
+	s.set_corner_radius_all(6)
+	s.anti_aliasing=false
+	s.corner_detail = 1
+	s.border_color = Color("a0aa89")
+	s.set_border_width_all(1)
+	s.border_width_bottom=2
+	if color=="283e31":
+		s.shadow_size=4
+		s.shadow_offset=Vector2(2,3)
+		s.shadow_color=Color(0.12,0.20,0.13,0.19)
 	p.add_theme_stylebox_override("panel",s);return p
 
 func _label(text: String, rect: Rect2, parent: Node=self, font_size: int=17, color: String="ecedd5") -> Label:
 	var l: Label=Label.new();parent.add_child(l);l.position=rect.position;l.size=rect.size;l.text=text
-	l.add_theme_font_size_override("font_size",font_size);l.add_theme_color_override("font_color",Color(color));l.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	l.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size",font_size);l.add_theme_color_override("font_color", Color("795d34") if color in ["eac476","f2dfb0","f3dfb0"] else Color("304938"));l.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	return l
 
 func _button(text: String, rect: Rect2, callback: Callable, parent: Node=self) -> Button:
 	var b: Button=Button.new();parent.add_child(b);b.position=rect.position;b.size=rect.size;b.text=text;b.pressed.connect(callback)
 	b.mouse_default_cursor_shape=Control.CURSOR_POINTING_HAND;return b
 
-func _icon(pos: Vector2, region: Rect2, parent: Node=self) -> void:
-	var icon: TextureRect=TextureRect.new();parent.add_child(icon);icon.position=pos;icon.size=Vector2(28,28)
-	var atlas: AtlasTexture=AtlasTexture.new();atlas.atlas=ICONS;atlas.region=region;icon.texture=atlas
-	icon.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;icon.mouse_filter=Control.MOUSE_FILTER_IGNORE
+func _art(key: String) -> Texture2D:
+	return load(ART+key+".svg")
 
-func _atlas(sheet: Texture2D, region: Rect2) -> AtlasTexture:
-	var atlas: AtlasTexture=AtlasTexture.new();atlas.atlas=sheet;atlas.region=region
-	return atlas
-
-func _toolbar_icon(button: Button, icon: Texture2D) -> void:
-	button.icon=icon
-	button.expand_icon=true
-	button.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	button.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP
-	button.add_theme_constant_override("icon_max_width",24)
-	button.add_theme_constant_override("h_separation",2)
-	button.add_theme_font_size_override("font_size",14)
-	button.position.y=777;button.size.y=86
+func _field_tool(title: String, key: String, x: int, callback: Callable) -> Button:
+	var b := _button(title,Rect2(x,820,84,56),callback)
+	b.icon=_art(key)
+	b.expand_icon=true
+	b.flat=false
+	b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	b.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP
+	b.add_theme_constant_override("icon_max_width",29)
+	b.add_theme_font_size_override("font_size",15)
+	return b
 
 func _build() -> void:
-	var bg: ColorRect=ColorRect.new();add_child(bg);bg.color=Color("14271f");bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);bg.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	_label("MEADOW WATCH",Rect2(32,18,330,26),self,16,"adbd90")
-	_label("麦野守望",Rect2(30,45,350,56),self,37,"f3e6be")
-	_label("春日农场 / 守住土地，也守住日常",Rect2(33,105,550,28),self,17,"a7b69a")
-	weather_label=_label("",Rect2(495,105,525,35),self,17,"d7d9ac")
-	mail_button=_button("信箱",Rect2(1034,102,174,41),func() -> void: _menu("mailbox"))
-	map_button=_button("去村庄 →",Rect2(1220,102,184,41),func() -> void: _switch_map("village" if current_map=="farm" else "farm"))
-	hud=_label("",Rect2(495,36,730,45),self,23,"f2dfad")
-	_icon(Vector2(458,46),Rect2(16,96,16,16))
-	_button("菜单",Rect2(1292,34,112,46),func() -> void: _menu("options"))
-	undo_button=_button("撤回",Rect2(1145,34,132,46),_undo)
-	undo_button.tooltip_text="撤回当天上一步成功操作 · Ctrl+Z"
-	_panel(Rect2(30,155,980,574),self,"6a8456")
-	farm=View.new();add_child(farm);farm.position=Vector2(40,166);farm.size=Vector2(960,552);farm.state=state
-	farm.plot_clicked.connect(_on_plot);farm.place_clicked.connect(_on_place)
+	var bg := ColorRect.new()
+	add_child(bg)
+	bg.color=Color("c5d2a9")
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter=Control.MOUSE_FILTER_IGNORE
+
+	farm=View.new()
+	add_child(farm)
+	farm.position=Vector2(0,56)
+	farm.scale=Vector2(1.5,1.38)
+	farm.size=Vector2(960,552)
+	farm.state=state
+	farm.plot_clicked.connect(_on_plot)
+	farm.place_clicked.connect(_on_place)
 	farm.tree_clicked.connect(_on_tree)
-	farm.hovered.connect(func(text: String) -> void: hint.text=text)
 	farm.hover_info.connect(_show_hover)
-	village_map=load("res://scenes/village.tscn").instantiate();village_map.state=state
-	add_child(village_map);village_map.position=farm.position;village_map.hide()
-	village_map.place_clicked.connect(_on_place);village_map.person_clicked.connect(_open_person)
+	village_map=preload("res://scenes/village.tscn").instantiate()
+	village_map.state=state
+	add_child(village_map)
+	village_map.position=farm.position
+	village_map.scale=farm.scale
+	village_map.hide()
+	village_map.place_clicked.connect(_on_place)
+	village_map.person_clicked.connect(_open_person)
 	village_map.hover_info.connect(_show_hover)
-	hint=_label("",Rect2(42,727,968,31),self,16,"bccca3")
-	hint.size.x=625
-	seed_label=_label("",Rect2(680,732,325,30),self,17,"f3dfb0")
-	seed_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
-	# Right-hand journal: orders, pressure and story goal remain visible together.
-	_panel(Rect2(1034,155,370,574))
-	_icon(Vector2(1056,174),Rect2(0,16,16,16))
-	_label("今天的订单",Rect2(1092,170,280,36),self,23,"f3dfb0")
-	for i: int in range(2):
-		order_labels.append(_label("",Rect2(1058,222+i*106,322,68),self,16))
-		order_buttons.append(_button("交付",Rect2(1252,284+i*106,126,37),_deliver.bind(i)))
-	_label("土地守望",Rect2(1058,438,312,36),self,23,"f3dfb0")
-	progress=ProgressBar.new();add_child(progress);progress.position=Vector2(1058,487);progress.size=Vector2(320,18);progress.max_value=20;progress.show_percentage=false
-	var fill: StyleBoxFlat=StyleBoxFlat.new();fill.bg_color=Color("c6d38a");fill.set_corner_radius_all(5)
-	var back: StyleBoxFlat=StyleBoxFlat.new();back.bg_color=Color("14271f");back.set_corner_radius_all(5)
-	progress.add_theme_stylebox_override("fill",fill);progress.add_theme_stylebox_override("background",back)
-	news=_label("",Rect2(1058,511,320,83),self,14,"bfc9a9");news.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-	event_label=_label("",Rect2(1058,600,320,44),self,14,"d5c69f")
-	_button("调查 / 证据册",Rect2(1058,652,174,46),func() -> void: _menu("investigate"))
-	_button("公开真相",Rect2(1244,652,136,46),func() -> void: _menu("expose"))
-	# Action toolbar: plot tools are selected; location activities run immediately.
-	_panel(Rect2(30,773,1374,95),self,"2c4434")
-	var names: Array[String]=["开垦","播种","浇水","收获"]
-	var actions: Array[String]=["till","plant","water","harvest"]
-	for i: int in range(4):
-		var b: Button=_button(names[i]+"\n%d AP" % state.cost(actions[i]),Rect2(43+i*100,786,91,66),_select_tool.bind(actions[i]))
-		tool_buttons.append(b)
-		_toolbar_icon(b,_atlas(TOOL_ITEMS,Rect2(32,0,16,16)) if i==0 else (_atlas(CROP_ITEMS,Rect2(0,32,16,16)) if i==1 else (_atlas(TOOL_ITEMS,Rect2(0,0,16,16)) if i==2 else _atlas(CROP_ITEMS,Rect2(16,16,16,16)))))
-	seed_button=_button("种子",Rect2(446,786,76,66),func() -> void: _menu("seeds"))
-	seed_button.add_theme_font_size_override("font_size",15)
-	_toolbar_icon(seed_button,_atlas(CROP_ITEMS,Rect2(16,32,16,16)))
-	for i: int in range(4):
-		var action: String=["fish","mine","cook","feed"][i]
-		activity_buttons.append(_button(["钓鱼","挖矿","烹饪","饲养"][i]+"\n%d AP" % state.cost(action),Rect2(540+i*100,786,91,66),_activity.bind(action)))
-		_toolbar_icon(activity_buttons[i],[FISH_ICON,_atlas(TOOL_ITEMS,Rect2(16,0,16,16)),COOK_ICON,_atlas(ALL_ITEMS,Rect2(48,176,16,16))][i])
-	var bag_button: Button=_button("背包",Rect2(948,786,91,66),func() -> void: _menu("bag"))
-	_toolbar_icon(bag_button,BAG_ICON)
-	var shop_button: Button=_button("杂货铺",Rect2(1048,786,91,66),func() -> void: _menu("shop"))
-	_toolbar_icon(shop_button,_atlas(ICONS,Rect2(32,96,16,16)))
-	var rest_button: Button=_button("结束今天 →",Rect2(1160,786,224,66),func() -> void: _menu("rest"))
-	rest_button.theme_type_variation=&"PrimaryButton"
-	village_bar=Control.new();add_child(village_bar);village_bar.position=Vector2(43,786);village_bar.size=Vector2(888,66);village_bar.hide()
-	for i: int in range(4):
-		var kind: String=["villagers","requests","noticeboard","mailbox"][i]
-		_button(["村民名单","邻里互助","公告栏","信箱"][i],Rect2(i*224,0,211,66),func() -> void: _menu(kind),village_bar)
-	status=_label("春天来了。先收获一株成熟的胡萝卜吧。",Rect2(34,869,1340,28),self,16,"d7d0ad")
+
+	var title := _label("麦野守望",Rect2(16,4,160,48),self,28)
+	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	hud=_label("",Rect2(182,4,380,48),self,20)
+	hud.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	rent_label=_label("",Rect2(570,4,305,48),self,16)
+	rent_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	mail_button=_button("信箱",Rect2(900,10,133,38),func() -> void: _menu("mailbox"))
+	map_button=_button("去村庄 →",Rect2(1044,10,134,38),func() -> void: _switch_map("village" if current_map=="farm" else "farm"))
+	undo_button=_button("撤回",Rect2(1190,10,108,38),_undo)
+	_button("菜单",Rect2(1310,10,104,38),func() -> void: _menu("options"))
+	var names := ["开垦","播种","浇水","收获"]
+	var actions := ["till","plant","water","harvest"]
+
+	for i in range(actions.size()):
+		tool_buttons.append(_field_tool(names[i],TOOL_ART[actions[i]],12+i*88,_select_tool.bind(actions[i])))
+	seed_button=_field_tool("种子","carrot",370,func() -> void: _menu("seeds"))
+	seed_label=_label("",Rect2(12,877,450,23),self,14)
+	status=_label("胡萝卜熟了，点一下就能收获。",Rect2(486,821,377,45),self,16)
+	seed_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	weather_label=_label("",Rect2(486,868,377,28),self,14)
+	_field_tool("订单簿","book",875,func() -> void: _menu("noticeboard"))
+	_field_tool("线索册","book",971,func() -> void: _menu("investigate"))
+	_field_tool("背包","bag",1067,func() -> void: _menu("bag"))
+	_field_tool("杂货铺","shop",1163,func() -> void: _menu("shop"))
+	var rest := _button("结束今天 →",Rect2(1271,828,145,48),func() -> void: _menu("rest"))
+	rest.theme_type_variation=&"PrimaryButton"
+	village_bar=Control.new()
+	add_child(village_bar)
+	village_bar.position=Vector2(20,827)
+	village_bar.size=Vector2(440,50)
+	village_bar.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	village_bar.hide()
+	for i in range(3):
+		var kind: String=["villagers","requests","builder"][i]
+		_button(["村民名单","邻里互助","建筑商人"][i],Rect2(i*147,0,137,46),_menu.bind(kind),village_bar)
 	# Modal layer consumes pointer input so clicks never reach farmland underneath.
-	shade=ColorRect.new();add_child(shade);shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);shade.color=Color(0.04,0.08,0.05,0.78);shade.visible=false
+	shade=ColorRect.new();add_child(shade);shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);shade.color=Color(0.17,0.24,0.17,0.54);shade.visible=false
 	modal=_panel(Rect2(280,139,880,622),shade,"283e31")
-	modal_title=_label("",Rect2(30,21,620,50),modal,27,"f2dfb0")
+	modal_title=_label("",Rect2(30,18,609,50),modal,25,"f2dfb0")
+	var rule := HSeparator.new()
+	modal.add_child(rule)
+	rule.position=Vector2(30,76)
+	rule.size=Vector2(820,2)
 	modal_undo_button=_button("撤回",Rect2(651,20,127,46),_undo,modal)
 	_button("×",Rect2(792,20,56,46),_close,modal)
 	modal_body=Control.new();modal.add_child(modal_body);modal_body.position=Vector2(30,91);modal_body.size=Vector2(820,506)
@@ -192,17 +193,32 @@ func _show_hover(text: String, point: Vector2, available: bool) -> void:
 		hover_panel.hide();return
 	hover_label.text=text
 	hover_label.add_theme_color_override("font_color",Color("f2dfb0") if available else Color("edb49b"))
-	var pos: Vector2=farm.position+point+Vector2(24,24)
-	if pos.x+hover_panel.size.x>size.x-12: pos.x=farm.position.x+point.x-hover_panel.size.x-20
-	if pos.y+hover_panel.size.y>size.y-12: pos.y=farm.position.y+point.y-hover_panel.size.y-20
-	hover_panel.position=pos.clamp(Vector2(12,12),size-hover_panel.size-Vector2(12,12))
+	var screen_point: Vector2=farm.get_global_transform()*point
+	var pos := screen_point+Vector2(24,24)
+	if pos.x+hover_panel.size.x>size.x-12: pos.x=screen_point.x-hover_panel.size.x-20
+	if pos.y+hover_panel.size.y>size.y-12: pos.y=screen_point.y-hover_panel.size.y-20
+	hover_panel.position=pos.clamp(Vector2(15,15),size-hover_panel.size-Vector2(15,15))
 	hover_panel.show()
 	if selected_tool=="auto" and farm.selected>=0:
 		var action: String=state.suggest_action(farm.selected)
 		for i: int in range(4):
 			tool_buttons[i].theme_type_variation=&"SelectedTool" if ["till","plant","water","harvest"][i]==action else &""
 
+func _update_tool_cursor() -> void:
+	if selected_tool==cursor_tool or DisplayServer.get_name()=="headless": return
+	cursor_tool=selected_tool
+	if cursor_tool=="auto":
+		Input.set_custom_mouse_cursor(preload("res://assets/field_guide/target.svg"),Input.CURSOR_CROSS,Vector2(15,15))
+		return
+	var icon := _art(TOOL_ART[cursor_tool]).get_image()
+	icon.resize(30,30,Image.INTERPOLATE_LANCZOS)
+	# A small bullseye marks the exact cell while the implement sits beside it.
+	icon.fill_rect(Rect2i(1,1,5,5),Color("405c49"))
+	icon.fill_rect(Rect2i(2,2,3,3),Color("fff3d3"))
+	Input.set_custom_mouse_cursor(ImageTexture.create_from_image(icon),Input.CURSOR_CROSS,Vector2(3,3))
+
 func _refresh() -> void:
+	_update_tool_cursor()
 	farm.selected_seed=selected_seed
 	farm.update_hover(farm.get_local_mouse_position())
 	for b: Button in [undo_button,modal_undo_button]:
@@ -211,28 +227,16 @@ func _refresh() -> void:
 	hud.text="第 %02d 天    %s    金币 %d    AP %d / %d" % [state.day,state.weather,state.gold,state.ap,state.max_ap]
 	weather_label.text="天气预报 · 明日 %s / 后天 %s"%[Village.forecast(state.day+1),Village.forecast(state.day+2)]
 	mail_button.text="信箱 · 未读 %d"%Village.unread(state)
-	progress.value=state.evidence
-	news.text="证据 %d/20 · 声望 %d · 保护 %d\n收购期限：%d 天\n公司：%s\n连续未交付：%d/5 天"%[state.evidence,state.reputation,state.village.guards,maxi(0,26-state.day),state.event if not state.event.is_empty() else "暂无干扰",state.missed]
-	event_label.text=Village.summary(state)
-	if event_label.text.is_empty(): event_label.text="村庄事件：暂无 · 预告见信箱"
-	for i: int in range(2):
-		var o: Dictionary=state.orders[i]
-		order_labels[i].text="%s\n%s ×%d   →   %d 金币 +1 声望" % [o.client,state.item_name(o.key),o.count,o.reward]
-		order_buttons[i].text="已交付 ✓" if o.done else "交付 (%d/%d)" % [state.inventory[o.key],o.count]
-		order_buttons[i].disabled=o.done or state.inventory[o.key]<o.count or not state.outcome.is_empty()
+	rent_label.text=state.Campaign.summary(state)
 	for i: int in range(4):
 		var action: String=["till","plant","water","harvest"][i]
 		tool_buttons[i].theme_type_variation=&"SelectedTool" if selected_tool==action else &""
-		tool_buttons[i].text=("● " if selected_tool==action else "")+["开垦","播种","浇水","收获"][i]+"\n%d AP" % state.cost(action)
+		tool_buttons[i].text=("● " if selected_tool==action else "")+["开垦","播种","浇水","收获"][i]+"  %d AP" % state.cost(action)
 	tool_buttons[1].tooltip_text="当前种子：%s · 剩余 %d" % [state.CROPS[selected_seed].name,state.seeds[selected_seed]]
 	seed_label.text="当前种子：%s · 剩余 %d 颗" % [state.CROPS[selected_seed].name,state.seeds[selected_seed]]
-	seed_button.text="%s\n%d 颗" % [state.CROPS[selected_seed].name,state.seeds[selected_seed]]
-	var item_row: int=state.CROPS[selected_seed].row
-	seed_button.icon=_atlas(CROP_ITEMS,Rect2(16,item_row*16,16,16))
-	tool_buttons[1].icon=_atlas(CROP_ITEMS,Rect2(0,item_row*16,16,16))
+	seed_button.icon=_item_texture(str(selected_seed))
+	seed_button.text="%s %d 颗"%[state.CROPS[selected_seed].name,state.seeds[selected_seed]]
 	seed_button.tooltip_text="点击切换种子"
-	for i: int in range(4):
-		activity_buttons[i].text=["钓鱼","挖矿","烹饪","饲养"][i]+"\n%d AP" % state.cost(["fish","mine","cook","feed"][i])
 	farm.queue_redraw()
 	if village_map!=null: village_map.queue_redraw()
 
@@ -256,8 +260,11 @@ func _on_tree(index: int) -> void:
 	if state.act("chop",index): _sound();_autosave()
 
 func _on_place(place: String) -> void:
+	if place in ["clue_0","clue_1","clue_2"]:
+		preload("res://scripts/campaign_ui.gd").show_route(self,int(place.get_slice("_",1)))
+		return
 	if place in ["farm","village"]: _switch_map(place)
-	elif place in ["investigate","mailbox","villagers","shop","noticeboard","tavern"]: _menu(place)
+	elif place in ["investigate","mailbox","villagers","shop","noticeboard","tavern","builder"]: _menu(place)
 	else: _activity(place)
 
 func _activity(action: String) -> void:
@@ -268,11 +275,10 @@ func _switch_map(destination: String) -> void:
 	_close();current_map=destination
 	farm.visible=destination=="farm";village_map.visible=destination=="village"
 	farm.hover_active=false;village_map.hover_active=false;hover_panel.hide()
-	for b: Button in tool_buttons+activity_buttons: b.visible=destination=="farm"
+	for b: Button in tool_buttons: b.visible=destination=="farm"
 	seed_button.visible=destination=="farm";seed_label.visible=destination=="farm"
 	village_bar.visible=destination=="village"
 	map_button.text="返回农场 →" if destination=="village" else "去村庄 →"
-	hint.text="点击村民聊天、赠礼；也可用村民名单快速找到他们。" if destination=="village" else "点击地块耕作，左上树林可砍伐；村口通往村庄。"
 	status.text="来到村庄。切换场景不消耗 AP。" if destination=="village" else "回到农场。切换场景不消耗 AP。"
 	_refresh()
 
@@ -323,24 +329,11 @@ func _menu(kind: String) -> void:
 		"villagers": _build_villagers()
 		"person": _build_person()
 		"requests": _build_requests()
-		"chains": _build_chains()
+		"builder": preload("res://scripts/builder_menu.gd").show_page(self,get_meta("builder_site","home"))
+		"chains","expose","investigate": preload("res://scripts/campaign_ui.gd").journal(self)
 		"neighbor": _build_neighbor()
 		"noticeboard": _build_noticeboard()
 		"tavern": _build_tavern()
-		"investigate":
-			modal_title.text="小林的证据册 · %d / 20" % state.evidence
-			_label("每处每天一次 · 消耗 4 AP · 第 11 天起证据产出增加",Rect2(0,0,800,32),modal_body,17,"bfcea7")
-			for i: int in range(3):
-				var b: Button=_button(state.CLUES[i]+(" · 今日已调查" if state.investigated.has(i) else " · 调查 →"),Rect2(0,44+i*58,802,49),_investigate.bind(i),modal_body)
-				b.disabled=state.investigated.has(i) or not state.outcome.is_empty()
-			_button("赠礼换线索",Rect2(0,225,391,48),func() -> void: _menu("gifts"),modal_body)
-			_button("关联证据 · 拼合真相",Rect2(411,225,391,48),func() -> void: _menu("chains"),modal_body)
-			var scroll: ScrollContainer=ScrollContainer.new();modal_body.add_child(scroll);scroll.position=Vector2(0,291);scroll.size=Vector2(802,196)
-			var list: VBoxContainer=VBoxContainer.new();scroll.add_child(list);list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			var entries: Array=state.archive.duplicate();entries.reverse()
-			if entries.is_empty(): entries.append("暂无记录。河岸、矿洞和村口都值得调查。")
-			for entry: String in entries:
-				var l: Label=Label.new();list.add_child(l);l.text=entry;l.custom_minimum_size.x=765;l.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;l.add_theme_font_size_override("font_size",16)
 		"gifts":
 			modal_title.text="村民赠礼 · 获取调查线索"
 			var chance: int=state.gift_chance()
@@ -352,18 +345,17 @@ func _menu(kind: String) -> void:
 				b.icon=_item_texture(key);b.expand_icon=true;b.add_theme_constant_override("icon_max_width",22);b.add_theme_font_size_override("font_size",16)
 				b.disabled=state.inventory[key]<=0 or state.gift_success or state.gift_attempts>=3 or not state.outcome.is_empty()
 			_button("返回证据册",Rect2(0,433,806,50),func() -> void: _menu("investigate"),modal_body)
-		"expose":
-			modal_title.text="让真相被看见"
-			var l: Label=_label("收集 20 份证据后，选择你希望争取的结局。\n当前：%d / 20 份。\n\n曝光会结束当前故事。" % state.evidence,Rect2(0,0,800,170),modal_body,21);l.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-			for i: int in range(3):
-				var b: Button=_button(["向媒体曝光 · 小林公开报道","向监管部门举报 · 调查污染与违规","与公司谈判 · 保留土地、接受和解"][i],Rect2(0,208+i*81,802,64),_expose.bind(i),modal_body)
-				b.disabled=state.evidence<20 or not state.outcome.is_empty()
 		"rest":
 			modal_title.text="收起工具，明天再见"
 			var dry: int=0
 			for p: Dictionary in state.plots:
 				if p.crop>=0 and not state.is_moist(p) and p.growth<state.growth_target(p): dry+=1
 			_label("今天还剩 %d AP。\n\n未浇水的生长中作物：%d 株\n今日订单：%s\n夜间维护：8 金币\n\n结束后恢复至 %d AP，已浇水的作物生长一天。" % [state.ap,dry,"至少已交付 1 份" if state.delivered else "尚未交付",state.max_ap],Rect2(0,0,800,330),modal_body,22)
+			if state.day>=state.Campaign.DUE and not state.campaign.rent_paid:
+				var shortfall: int=maxi(0,state.Campaign.RENT-state.gold)
+				var rent_note := "今晚交租 · 将扣除 %d 金币，明早照常开门。"%state.Campaign.RENT
+				if shortfall>0: rent_note="今晚交租 · 还差 %d 金币。现在结束今天会失去农场。"%shortfall
+				_label(rent_note,Rect2(0,336,805,48),modal_body,21,"eac476")
 			_button("再忙一会儿",Rect2(0,409,382,60),_close,modal_body)
 			_button("结束今天 →",Rect2(414,409,388,60),_rest,modal_body)
 		"options":
@@ -372,20 +364,15 @@ func _menu(kind: String) -> void:
 				_button(["保存进度","读取存档","重新开始","打开存档目录"][i],Rect2(i%2*411,i/2*83,398,65),[_save,_load,_confirm_new,_open_save_folder][i],modal_body)
 			_button("音效与音乐："+("关闭" if muted else "开启"),Rect2(0,184,398,60),_toggle_sound,modal_body)
 			_button("玩法说明",Rect2(411,184,398,60),_help,modal_body)
-			_label("目标：25 天内集齐 20 份证据并主动曝光。\n基础每日 10 AP；商店可提升上限，维护费 8 金币。\n金币不足 / 连续 5 天无订单 / 收购到期会失败。\n自动存档会在每次成功行动后更新；新游戏不会立即覆盖旧档。\n\n美术：Sprout Lands · Cup Nooble\n引擎：Godot 4.7.2 · 音乐与音效：程序合成\nEsc 关闭窗口 · 1–4 切换工具 · F5 保存 · F9 读取",Rect2(0,267,815,221),modal_body,17,"bfcea7")
+			_label("第 25 天日落交 300 金租金。交租后可继续经营。\n打开线索册，走访地点、查证物证，并在村里公开调查结果。\n村庄的建筑商人可升级与装饰设施。\n\nEsc 关闭窗口 · 1–4 切换工具 · F5 保存 · F9 读取",Rect2(0,267,815,221),modal_body,17)
 
 func _item_texture(key: String) -> Texture2D:
-	if key.is_valid_int(): return _atlas(CROP_ITEMS,Rect2(16,state.CROPS[int(key)].row*16,16,16))
-	match key:
-		"fish": return FISH_ITEM
-		"ore": return _atlas(TOOL_ITEMS,Rect2(48,32,16,16))
-		"wood": return _atlas(TOOL_ITEMS,Rect2(0,32,16,16))
-		"egg": return _atlas(ALL_ITEMS,Rect2(48,176,16,16))
-	return COOK_ICON
+	if key.is_valid_int(): return _art(CROPS_ART[int(key)])
+	return _art(key)
 
 func _item_picture(key: String, pos: Vector2, parent: Node, dimensions: Vector2=Vector2(32,32)) -> void:
 	var icon: TextureRect=TextureRect.new();parent.add_child(icon)
-	icon.position=pos;icon.size=dimensions;icon.texture=_item_texture(key)
+	icon.position=pos;icon.size=dimensions;icon.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;icon.texture=_item_texture(key)
 	icon.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;icon.mouse_filter=Control.MOUSE_FILTER_IGNORE
 
 func _inventory_card(key: String, rect: Rect2) -> void:
@@ -440,11 +427,8 @@ func _build_shop() -> void:
 		b.add_theme_font_size_override("font_size",16)
 	match shop_tab:
 		"seeds":
-			for i: int in range(8):
-				var crop: Dictionary=state.CROPS[i]
-				var b: Button=_button("%s · 持有 %d 颗 · ×3 / %d 金\n%s"%[crop.name,state.seeds[i],state.seed_price(i),state.crop_cycle_text(i)],Rect2(i%2*411,102+i/2*68,398,62),_buy.bind(i),modal_body)
-				b.disabled=state.gold<state.seed_price(i) or not state.outcome.is_empty()
-			_label("声望 %d · 商店优惠 %d%%。购买不消耗 AP。"%[state.reputation,mini(100,state.reputation)],Rect2(0,395,810,35),modal_body,17,"bfcea7")
+			for i in range(state.CROPS.size()):
+				_crop_card(i)
 		"tools":
 			for i: int in range(4):
 				var level: int=state.tools[i]
@@ -492,6 +476,21 @@ func _build_shop() -> void:
 			b=_button("饲养整群 · 3 AP + 4 金币",Rect2(0,488,806,52),func() -> void: _activity("feed");_menu("shop"),modal_body)
 			b.disabled=state.chickens==0 or state.fed or state.ap<3 or state.gold<4 or not state.outcome.is_empty()
 
+func _crop_card(index: int) -> void:
+	var crop: Dictionary=state.CROPS[index]
+	var price: int=state.seed_price(index)
+	var card := _button("",Rect2(40+(index%4)*196,96+(index/4)*240,152,228),_buy.bind(index),modal_body)
+	card.tooltip_text="购买 3 颗%s种子 · %d 金币"%[crop.name,price]
+	card.disabled=state.gold<price or not state.outcome.is_empty()
+	_item_picture(str(index),Vector2(18,26),card,Vector2(116,104))
+	var title := _label(crop.name,Rect2(0,4,152,32),card,20)
+	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	var cycle: String=state.crop_cycle_text(index).replace(" · ","\n")
+	var detail := _label(cycle+"\n持有 %d 颗"%state.seeds[index],Rect2(0,126,152,62),card,14)
+	detail.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	var tag := _label("3 颗  /  %d 金"%price,Rect2(8,190,136,32),card,18,"f2dfb0")
+	tag.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+
 func _build_neighbor() -> void:
 	var index: int=maxi(0,focus_person)
 	var p: Dictionary=Village.PEOPLE[index];var bond: Dictionary=state.village.people[p.id]
@@ -506,6 +505,7 @@ func _build_neighbor() -> void:
 	b.disabled=bond.gift_day==state.day or not state.outcome.is_empty()
 	_button("查看邻里互助",Rect2(0,425,398,53),func() -> void: _menu("requests"),modal_body)
 	_button("继续逛村庄",Rect2(411,425,398,53),_close,modal_body)
+	_button("专属委托",Rect2(0,382,806,38),func() -> void: preload("res://scripts/campaign_ui.gd").errand(self,index),modal_body)
 
 func _build_tavern() -> void:
 	modal_title.text="村庄酒馆 · 窗边有空位"
@@ -640,25 +640,6 @@ func _build_requests() -> void:
 	_button("返回村口",Rect2(0,437,398,48),func() -> void: _menu("villagers"),modal_body)
 	_button("去信箱领取谢礼",Rect2(411,437,398,48),func() -> void: _menu("mailbox"),modal_body)
 
-func _build_chains() -> void:
-	_large_modal();modal_title.text="证据关联 · 拼合真相"
-	_label("调查得到原始记录；赠礼线索 / 来信证据得到旁证。关联成功 +1 证据。",Rect2(0,0,810,31),modal_body,17)
-	for i: int in range(Village.CHAINS.size()):
-		var chain: Dictionary=Village.CHAINS[i]
-		var card: Panel=_panel(Rect2(0,44+i*150,806,139),modal_body,"324e3b")
-		_label(chain.name,Rect2(14,9,590,32),card,23,"f2dfb0")
-		var available: bool=true
-		var cards: String=""
-		for id: String in chain.cards:
-			var owned: bool=state.village.cards.has(id);available=available and owned
-			cards+=("✓ " if owned else "缺少：")+Village.CARDS[id]+"\n"
-		_label(cards.trim_suffix("\n"),Rect2(14,53,561,69),card,18)
-		var linked: bool=state.village.chains.has(chain.id)
-		var b: Button=_button("已关联 ✓" if linked else "关联 · +1 证据",Rect2(594,62,196,50),_village_action.bind("chain",i),card)
-		b.disabled=linked or not available or not state.outcome.is_empty()
-	_label("关联记录与奖励只结算一次；无需 AP。",Rect2(0,501,810,30),modal_body,18)
-	_button("返回调查证据册",Rect2(0,539,806,40),func() -> void: _menu("investigate"),modal_body)
-
 func _village_action(kind: String, index: int=-1, key: String="") -> void:
 	var ok: bool=false
 	var destination: String=current_menu
@@ -709,7 +690,7 @@ func _undo() -> void:
 	if state.undo():
 		_sound();_autosave()
 		if shade.visible:
-			if previous_menu in ["shop","bag","seeds","investigate","gifts","rest","expose","options","mailbox","villagers","person","requests","chains","neighbor","noticeboard","tavern"]: _menu(previous_menu)
+			if previous_menu in ["shop","bag","seeds","investigate","gifts","rest","expose","options","mailbox","villagers","person","requests","chains","neighbor","noticeboard","tavern","builder"]: _menu(previous_menu)
 			else: _close()
 
 func _save() -> void:
@@ -734,7 +715,7 @@ func _toggle_sound() -> void:
 	muted=not muted;music.stream_paused=muted;_menu("options")
 
 func _help() -> void:
-	_story("村长的田园手册", "① 智能农事：空地播种、作物浇水、成熟收获。开垦 2 AP / 播种 0 AP / 浇水 1 AP / 收获 2 AP。玉米、黄瓜两天再熟，南瓜保湿两天。\n\n② 新农场仅有胡萝卜种子 2 颗、小麦 1 颗和三株起步作物。小院起初为空，小鸡每只基础价 40、最多 4 只；整群每天花 3 AP + 4 金币收蛋，每只产 1 个蛋。\n\n③ 左上角四棵树可以砍伐：2 AP 得 3 木材，三天后恢复。木材每份基础售价 6 金币；农具升级还需每级 2 倍的木材，商店会显示全部费用。背包出售物资，商店可买热饭与永久 AP 上限。\n\n④ 农场和村庄免费切换。村民会散步，点击后可聊天、赠礼；也可用村民名单快速查找。全村每天前三次聊天免费，之后每次 1 AP 不限次数；每人每日首次对话 +0.25 星。赠礼每日一次，喜欢 +0.5 星，普通 +0.25 星，不喜欢 -0.25 星。好感最高 5 星，每升一星寄信。酒馆每次 1 AP，随机 2～3 位村民最多 +0.25 星，并听到一条消息，独立于首次对话。\n\n⑤ 互助完成 +0.5 星并寄谢礼，附件要在信箱领取。3 星信件送种子，4 星送保护，5 星送证据。保护抵挡一次破坏。公告栏汇总订单、互助、天气和事件预告；商店每天可买一条消息。雨天自动浇水，事件可影响矿洞、鱼塘和行情。\n\n⑥ 维护费每天 8 金币，尽量每天交付订单。调查 4 AP；赠礼抽线索 0 AP，第三次必成；证据可以关联。25 天内集齐 20 证据后主动曝光。当日操作可撤回（Ctrl+Z），结束今天会清空撤回。金币不足、连续五天没交订单或收购到期会失败。")
+	_story("村长的田园手册", "① 智能农事：空地播种、作物浇水、成熟收获。开垦 2 AP / 播种 0 AP / 浇水 1 AP / 收获 2 AP。玉米、黄瓜两天再熟，南瓜保湿两天。\n\n② 新农场仅有胡萝卜种子 2 颗、小麦 1 颗和三株起步作物。小院起初为空，小鸡每只基础价 40、最多 4 只；整群每天花 3 AP + 4 金币收蛋，每只产 1 个蛋。\n\n③ 左上角四棵树可以砍伐：2 AP 得 3 木材，三天后恢复。木材每份基础售价 6 金币；农具升级还需每级 2 倍的木材，商店会显示全部费用。背包出售物资，商店可买热饭与永久 AP 上限。\n\n④ 农场和村庄免费切换。村民会散步，点击后可聊天、赠礼；也可用村民名单快速查找。全村每天前三次聊天免费，之后每次 1 AP 不限次数；每人每日首次对话 +0.25 星。赠礼每日一次，喜欢 +0.5 星，普通 +0.25 星，不喜欢 -0.25 星。好感最高 5 星，每升一星寄信。酒馆每次 1 AP，随机 2～3 位村民最多 +0.25 星，并听到一条消息，独立于首次对话。\n\n⑤ 互助完成 +0.5 星并寄谢礼，附件要在信箱领取。3 星信件送种子，4 星送保护，5 星送证据。保护抵挡一次破坏。公告栏汇总订单、互助、天气和事件预告；商店每天可买一条消息。雨天自动浇水，事件可影响矿洞、鱼塘和行情。\n\n⑥ 维护费每天 8 金币，尽量每天交付订单。调查 4 AP；赠礼抽线索 0 AP，第三次必成；证据可以关联。第 25 天日落前备好 300 金租金。交租后继续经营，循三条路线完成调查以驱逐公司，再向建筑商人订造村庄设施和庆典装饰。当日操作可撤回（Ctrl+Z）。")
 	_large_modal()
 	var label: Label=modal_body.get_child(0)
 	modal_body.remove_child(label)
@@ -758,6 +739,11 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif not shade.visible and e.keycode>=KEY_1 and e.keycode<=KEY_4:
 		_select_tool(["till","plant","water","harvest"][e.keycode-KEY_1])
 	get_viewport().set_input_as_handled()
+
+func _exit_tree() -> void:
+	if DisplayServer.get_name() != "headless":
+		for shape in [Input.CURSOR_ARROW, Input.CURSOR_POINTING_HAND, Input.CURSOR_CROSS, Input.CURSOR_FORBIDDEN]:
+			Input.set_custom_mouse_cursor(null, shape)
 
 func _notification(what: int) -> void:
 	if what==NOTIFICATION_WM_CLOSE_REQUEST:
@@ -892,7 +878,7 @@ func _capture() -> void:
 	await get_tree().process_frame
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png("res://docs/rain.png")
-	state.evidence=20;state.expose(0)
+	state.day=state.Campaign.DUE;state.gold=0;state.next_day()
 	await get_tree().process_frame
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png("res://docs/ending.png")

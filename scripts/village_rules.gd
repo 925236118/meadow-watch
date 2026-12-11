@@ -52,7 +52,7 @@ static func forecast(day: int) -> String:
 	return "小雨" if day%4==0 else "晴天"
 
 static func initialize(s: RefCounted) -> void:
-	mail(s,"王伯","欢迎回到麦野","信箱就在小屋旁。这里会收到问候、请求、感谢和提前预告行情的信件。未来两天的天气可以在主界面查看。")
+	mail(s,"王伯","租田头一日","租给你的田就在屋后，第 25 天收工时付 300 金币就行。夜里留些零钱修篱笆，余下先攒租金。见着河里有怪事，来跟我说。")
 	_request(s)
 	_plan(s,maxi(4,s.day+2))
 	_reveal(s,"阿禾",true)
@@ -71,7 +71,6 @@ static func request_body(item: String, deadline: int) -> String:
 	return reason+"\n\n你方便在第 %d 天结束前，帮我捎来两份%s吗？\n\n田里忙的话也别勉强，下次见面再聊。"%[deadline,item]
 
 static func _plan(s: RefCounted, start: int) -> void:
-	if start>25: return
 	var occupied: Array=[]
 	for item: Dictionary in s.village.active+s.village.planned:
 		if item.start<=start and item.finish>=start: occupied.append(item)
@@ -85,7 +84,7 @@ static func _plan(s: RefCounted, start: int) -> void:
 	if available.is_empty(): return
 	var event: Dictionary=EVENTS[available[_roll(s,0,available.size()-1)]].duplicate(true)
 	event["uid"]=int(s.village.next_event);s.village.next_event+=1
-	event["start"]=start;event["finish"]=mini(25,start+_roll(s,1,3)-1)
+	event["start"]=start;event["finish"]=start+_roll(s,1,3)-1
 	# Reserve every day in the interval, not only the starting day.
 	for day: int in range(event.start,event.finish+1):
 		var count: int=0
@@ -338,6 +337,7 @@ static func migrate(value: Dictionary) -> Dictionary:
 
 static func valid(value: Variant) -> bool:
 	if not value is Dictionary: return false
+	if not preload("res://scripts/builder.gd").valid(value.get("construction",[])): return false
 	var version: Variant=value.get("bond_version",1)
 	if not number(version) or int(version) not in [1,2]: return false
 	if not number(value.get("talk_count",0)) or value.get("talk_count",0)<0: return false
@@ -348,7 +348,7 @@ static func valid(value: Variant) -> bool:
 		if key=="people" or key=="request":
 			if not value[key] is Dictionary: return false
 		elif base[key] is Array:
-			if not value[key] is Array or value[key].size()>1000: return false
+			if not value[key] is Array or (key in ["cards","chains","active","planned"] and value[key].size()>1000): return false
 		elif base[key] is String:
 			if not value[key] is String or not value[key].is_valid_int(): return false
 		elif not number(value[key]) or value[key]<0: return false

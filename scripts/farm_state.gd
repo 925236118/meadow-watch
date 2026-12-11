@@ -4,6 +4,8 @@ signal changed
 signal message(text: String)
 signal story(title: String, text: String)
 const Village=preload("res://scripts/village_rules.gd")
+const Campaign = preload("res://scripts/campaign.gd")
+var campaign: Dictionary = {}
 var village: Dictionary = {}
 
 const CROPS: Array[Dictionary] = [
@@ -75,6 +77,7 @@ func new_game() -> void:
 	plots[1] = {"tilled":true, "crop":0, "growth":1, "water":false,"moisture":0,"regrowing":false}
 	plots[2] = {"tilled":true, "crop":1, "growth":1, "water":false,"moisture":0,"regrowing":false}
 	_make_orders()
+	campaign = Campaign.initial()
 	village=Village.make(day);Village.initialize(self)
 	changed.emit()
 
@@ -234,8 +237,8 @@ func act(action: String, target: int = 0) -> bool:
 			archive.append(entry)
 			Village.add_card(self,["water_report","work_contract","land_offer"][target])
 			if target == 1 and event == "封锁矿洞": event = ""
-			story.emit("证据 +%d · 记者小林" % amount, entry + "\n\n小林：保留原件。等证据达到 20 份，就可以公开真相。")
-			return _done("证据 %d / 20。你离守住这片土地又近了一步。" % evidence)
+			story.emit("证据 +%d · 记者小林" % amount, entry + "\n\n小林：收好原件。到线索册里看看谁能作证，核验之后再写结论。")
+			return _done("已把%s收入线索册。" % CLUES[target])
 		"scarecrow":
 			if scarecrow: return _deny("稻草人已经在守护农场。")
 			var price: int=shop_price(25)
@@ -381,16 +384,22 @@ func next_day() -> bool:
 	if not outcome.is_empty(): return false
 	undo_history.clear()
 	if day >= 3: missed = 0 if delivered else missed + 1
-	gold -= 8
+	var rent_collected: bool = not campaign.rent_paid and day >= Campaign.DUE
+	if not Campaign.settle(self):
+		story.emit("交租日 · 农舍的最后一晚",ending_text())
+		return _done("第 %d 天收租，租约结束。" % day)
+	var upkeep: int = mini(maxi(gold,0),8)
+	gold -= upkeep
 	_advance_crops()
 	gift_attempts=0;gift_success=false
 	day += 1; ap = max_ap; delivered = false; fed = false; cooked = false; comforted = false; investigated = []
 	weather=Village.forecast(day)
 	Village.advance(self)
+	preload("res://scripts/builder.gd").produce(self)
 	if weather == "小雨":
 		for p: Dictionary in plots:
 			if p.crop>=0: _water_plot(p)
-	event = EVENTS[rng.randi_range(0, EVENTS.size()-1)] if day>=4 and village.active.size()<2 else ""
+	event = EVENTS[rng.randi_range(0, EVENTS.size()-1)] if day>=4 and not campaign.expelled and village.active.size()<2 else ""
 	if event=="破坏作物" and village.guards>0:
 		village.guards-=1;event=""
 		Village.mail(self,"王伯","帮你守住了一次农场","邻居及时拦住了破坏者。消耗一次保护，作物没有损失。","protection")
@@ -402,31 +411,31 @@ func next_day() -> bool:
 			var hit: int = candidates[rng.randi_range(0,candidates.size()-1)]
 			plots[hit].crop=-1;plots[hit].growth=0;plots[hit].water=false;plots[hit].moisture=0;plots[hit].regrowing=false
 	_make_orders()
-	if gold < 0: outcome = "bad_money"
-	elif missed >= 5: outcome = "bad_orders"
-	elif day > 25: outcome = "bad_time"
-	if not outcome.is_empty(): story.emit("土地的最后一封信", ending_text())
-	elif day == 4: story.emit("第四天 · 黎明工业", "周总的代表再次来到村口。\n\n“这片土地的报价已经很优厚了。”\n\n你拒绝了。当天，农场开始出现异常。去调查，把每一份记录留下来。")
-	elif day == 11: story.emit("第十一天 · 小林的来信", "小林：越来越多村民愿意作证。从今天起，每次调查可获得 3 份证据。\n\n在第 25 天结束前集齐 20 份，决定如何让真相被看见。")
-	return _done("第 %d 天 · %s。维护费用 8 金币。%s" % [day, weather, "今日干扰："+event if not event.is_empty() else "村庄暂时安宁。"])
+	if rent_collected:
+		Village.mail(self,"王伯","租约收据","今收到三百金币。农舍和这块田往后就放心用吧。","rent")
+		story.emit("第 26 天 · 一张收据","三百金币落进木匣。王伯把盖好印的租约交还给你。农场可以一直经营下去。\n\n小林在门外等你。她手里拿着三只空纸袋，分别写着河岸、矿洞和土地。")
+	elif day == 4:
+		story.emit("第四天 · 白水渠","河岸搭起了深夜才运转的水泵。阿禾翻着一片泛白的菜叶，小声说，昨天这条渠还是清的。河岸可以找到检测记录。")
+	elif day == 11:
+		story.emit("第十一天 · 两份账","矿工说工钱一直没到，村口的登记簿上却盖了已付章。小林问你，能否在农活间隙帮她留几份原件。线索册已记下查访地点。")
+	elif day == 24 and not campaign.rent_paid:
+		story.emit("租约将到期","明天收工时要付 %d 金币。现在手头有 %d 金币。订单、收成和仓里的存货都能换钱。" % [Campaign.RENT,gold])
+	return _done("第 %d 天 · %s。维护费用 %d 金币。%s" % [day, weather, upkeep, "今日干扰："+event if not event.is_empty() else "村庄暂时安宁。"])
 
 func expose(channel: int) -> bool:
-	if not outcome.is_empty(): return false
-	if evidence < 20: return _deny("需要集齐 20 份证据。")
-	if channel < 0 or channel > 2: return false
+	if channel < 0 or channel > 2 or not Campaign.ready(self):
+		return _deny("先付清租金，在册中查明三条线索路线，再召集村民。")
 	undo_history.clear()
-	outcome = ["good_media", "good_government", "neutral"][channel]
-	story.emit("麦野仍在 · 终章", ending_text())
-	return _done("故事结束。你用 %d 天，留下了自己的答案。" % day)
+	campaign.expelled = true
+	campaign.channel = channel
+	event = ""
+	var accounts := ["小林把检测单、采访录音与土地报价同时登上了晨报。","监管员当场核完三组材料，撤销了黎明工业的经营许可。","住户们在三份原件下联署，公司代表当众签下撤离协议。"]
+	Village.mail(self,"村民大会","收购团已离村",accounts[channel]+"旧工地交还村民。建筑商人带来了公共工程的图纸。","evidence")
+	story.emit("麦野的清晨",accounts[channel]+"\n\n最后一辆车驶过桥头。河边的人把围栏拆了，建筑商人在空地上摊开了新的设计图。")
+	return _done("收购团已被驱逐。农场继续经营，新的公共建筑已经开放。")
 
 func ending_text() -> String:
-	match outcome:
-		"good_media": return "小林把报道放上了头版。村民站在你的身边，黎明工业停止了收购。\n\n田野里，新一季的芽正在长出。你守住的不只是农场，还有大家选择生活的权利。\n\n好结局 · 麦野仍在"
-		"good_government": return "你将原始记录递交给监管部门。污染与违规合同被调查，收购计划暂停，河流开始恢复。\n\n好结局 · 清流回到村庄"
-		"neutral": return "公开的证据让公司退让。你争取到土地保留与赔偿，签下和解协议。\n\n日子继续，但你仍会留意远处的烟囱。\n\n中结局 · 有条件的春天"
-		"bad_money": return "金币已经不足以支付农场的维护开销。你暂时离开了土地。\n\n坏结局 · 空了的粮仓\n建议：每天交付鲜鱼订单，出售多余收成，再投入扩建。"
-		"bad_orders": return "连续五天没有交付订单，村庄的经营网络断了。收购代表趁虚而入。\n\n坏结局 · 沉默的集市\n建议：每天至少交付一个订单；调查与经营同样重要。"
-		_: return "第二十五天过去，收购文件盖上了最后一个印章。\n\n坏结局 · 来迟的真相\n建议：在经营之余尽早调查，集齐证据后主动曝光。"
+	return "天黑了，你把抽屉里的 %d 枚金币数了两遍。租约上写着 %d，仍差 %d。你锁好农舍，把钥匙交还给王伯，带着一袋种子离开了村庄。\n\n贫困潦倒结局" % [gold,Campaign.RENT,maxi(0,Campaign.RENT-gold)]
 
 func _checkpoint(label: String) -> void:
 	undo_history.append({"label":label,"state":to_data()})
@@ -442,7 +451,7 @@ func undo() -> bool:
 	return _done("已撤回%s。AP、物资与任务进度已恢复。" % entry.label)
 
 func to_data() -> Dictionary:
-	return {"chickens":chickens,"tree_ready_days":tree_ready_days.duplicate(),"version":1,"day":day,"ap":ap,"max_ap":max_ap,"gift_attempts":gift_attempts,"gift_success":gift_success,"gold":gold,"reputation":reputation,"evidence":evidence,"missed":missed,"delivered":delivered,"inventory":inventory.duplicate(true),"seeds":seeds.duplicate(),"plots":plots.duplicate(true),"tools":tools.duplicate(),"orders":orders.duplicate(true),"investigated":investigated.duplicate(),"archive":archive.duplicate(),"event":event,"weather":weather,"fed":fed,"cooked":cooked,"comforted":comforted,"scarecrow":scarecrow,"outcome":outcome,"rng":str(rng.state),"village":village.duplicate(true)}
+	return {"campaign":campaign.duplicate(true),"chickens":chickens,"tree_ready_days":tree_ready_days.duplicate(),"version":1,"day":day,"ap":ap,"max_ap":max_ap,"gift_attempts":gift_attempts,"gift_success":gift_success,"gold":gold,"reputation":reputation,"evidence":evidence,"missed":missed,"delivered":delivered,"inventory":inventory.duplicate(true),"seeds":seeds.duplicate(),"plots":plots.duplicate(true),"tools":tools.duplicate(),"orders":orders.duplicate(true),"investigated":investigated.duplicate(),"archive":archive.duplicate(),"event":event,"weather":weather,"fed":fed,"cooked":cooked,"comforted":comforted,"scarecrow":scarecrow,"outcome":outcome,"rng":str(rng.state),"village":village.duplicate(true)}
 
 func save_game(path: String = SAVE_PATH) -> bool:
 	var f: FileAccess = FileAccess.open(path+".tmp", FileAccess.WRITE)
@@ -480,6 +489,21 @@ func _restore(d: Dictionary) -> void:
 	delivered=d.delivered; inventory=d.inventory;inventory["wood"]=int(inventory.get("wood",0)); seeds=d.seeds; plots=d.plots; tools=d.tools; orders=d.orders
 	investigated=d.investigated; archive=d.archive; event=d.event; weather=d.weather; fed=d.fed; cooked=d.cooked
 	comforted=d.comforted; scarecrow=d.scarecrow; outcome=d.outcome; rng.state=int(d.rng)
+	campaign = Village.normalize(d.get("campaign",Campaign.initial()))
+	if not d.has("campaign"):
+		var old_channels := ["good_media","good_government","neutral"]
+		if outcome in old_channels:
+			campaign.rent_paid = true
+			campaign.expelled = true
+			campaign.channel = old_channels.find(outcome)
+			event = ""
+			outcome = ""
+		elif outcome == "bad_time" or day > Campaign.DUE:
+			outcome = ""
+			Campaign.settle(self)
+		elif outcome in ["bad_orders","bad_money"]:
+			outcome = ""
+			gold = maxi(0,gold)
 	for p: Dictionary in plots:
 		p.crop=int(p.crop);p.growth=int(p.growth);p.regrowing=p.get("regrowing",false)
 		p.moisture=int(p.get("moisture",1 if p.water else 0))
@@ -491,6 +515,7 @@ func _restore(d: Dictionary) -> void:
 	if not d.has("village"): Village.initialize(self)
 
 func _valid_save(d: Dictionary) -> bool:
+	if d.has("campaign") and not Campaign.valid(d.campaign): return false
 	if d.has("village") and not Village.valid(d.village): return false
 	if not _number(d.get("chickens",2)) or d.get("chickens",2)<0 or d.get("chickens",2)>MAX_CHICKENS: return false
 	var trees: Variant=d.get("tree_ready_days",[0,0,0,0])
@@ -498,7 +523,7 @@ func _valid_save(d: Dictionary) -> bool:
 	for ready: Variant in trees:
 		if not _number(ready) or ready<0: return false
 	for key: String in to_data():
-		if key not in ["max_ap","gift_attempts","gift_success","village","chickens","tree_ready_days"] and not d.has(key): return false
+		if key not in ["campaign","max_ap","gift_attempts","gift_success","village","chickens","tree_ready_days"] and not d.has(key): return false
 	if d.version != 1 or not d.plots is Array or d.plots.size()!=24 or not d.seeds is Array or d.seeds.size()!=8 or not d.tools is Array or d.tools.size()!=4: return false
 	if not d.inventory is Dictionary or not d.orders is Array or d.orders.size()!=2: return false
 	if not d.investigated is Array or not d.archive is Array: return false
@@ -511,7 +536,7 @@ func _valid_save(d: Dictionary) -> bool:
 	if not _number(saved_attempts) or saved_attempts<0 or saved_attempts>3 or not d.get("gift_success",false) is bool: return false
 	var saved_max: Variant=d.get("max_ap",10)
 	if not _number(saved_max) or saved_max<10 or saved_max>MAX_AP_LIMIT: return false
-	if d.day<1 or d.day>26 or d.ap<0 or d.ap>saved_max or d.evidence<0 or d.evidence>20: return false
+	if d.day<1 or d.ap<0 or d.ap>saved_max or d.evidence<0 or d.evidence>20: return false
 	for key: String in ["fed","cooked","comforted","scarecrow","delivered"]:
 		if not d[key] is bool: return false
 	for key: String in ["event","weather","outcome","rng"]:

@@ -24,13 +24,12 @@ func run() -> void:
 	game.map_button.pressed.emit();await process_frame
 	check(game.current_map=="village" and game.village_map.visible and not game.farm.visible and game.state.to_data()==before,"top button enters separate village scene without AP or state change")
 	check(game.village_map.actors.size()==4 and game.village_bar.visible and not game.seed_button.visible,"village has four residents and its own shortcut bar")
-	var tiled: bool=true
-	for building: Node in [game.farm.get_node("Farmhouse"),game.village_map.get_node("Shop"),game.village_map.get_node("Tavern"),game.village_map.get_node("PostOffice")]:
-		for part: String in ["Roof","Walls","Details"]:
-			var layer: Node=building.get_node(part)
-			tiled=tiled and layer is TileMapLayer and layer.get_used_cells().size()>0 and layer.tile_set!=null
-	check(tiled,"houses actually use editable roof, wall and detail TileMapLayers")
-	click_at(game.village_map.position+Vector2(272,107)*3);await process_frame
+	check(game.find_children("*","TileMapLayer",true,false).is_empty(),"runtime maps contain no TileMapLayer nodes")
+	for view: Control in [game.farm,game.village_map]:
+		var ground: Texture2D=view.get_node("Landscape/Ground").texture
+		check(view.get_node("Landscape").get_child_count()>1,"vegetation is independently movable")
+		check(ground.resource_path.ends_with(".png") and ground.get_width()>1000,"complete raster landscape loaded")
+	click_at(game.village_map.get_global_transform()*(Vector2(272,107)*3));await process_frame
 	check(game.current_menu=="tavern","physical tavern at marked location opens drinking interaction")
 	var tavern_ap: int=game.state.ap
 	game._village_action("drink")
@@ -42,7 +41,7 @@ func run() -> void:
 	for i: int in range(400): game.village_map._advance_villagers(0.1)
 	check(game.village_map.actors!=positions and game.state.to_data()==before,"villagers walk independently without spending AP or rerolling game RNG")
 	var feet: Vector2=game.village_map.actors[0].feet
-	click_at(game.village_map.position+(feet-Vector2(0,11))*3);await process_frame
+	click_at(game.village_map.get_global_transform()*((feet-Vector2(0,11))*3));await process_frame
 	check(game.current_menu=="neighbor" and game.focus_person==0 and game.village_map.paused,"actual resident click opens correct interaction and pauses walking")
 	positions=game.village_map.actors.duplicate(true)
 	game.village_map._process(2.0)
@@ -51,9 +50,9 @@ func run() -> void:
 	game._village_action("talk",0)
 	check(game.state.village.talk_count==count+1 and game.current_menu=="story" and game.state.village.people.elder.points==2,"village resident conversation uses existing free and affection rules")
 	game._close();check(not game.village_map.paused,"closing dialogue resumes village movement")
-	click_at(game.village_map.position+Vector2(156,40)*3);await process_frame
+	click_at(game.village_map.get_global_transform()*(Vector2(156,40)*3));await process_frame
 	check(game.current_menu=="noticeboard" and texts(game.modal_body).contains("天气"),"physical board opens weather, orders and mutual help")
-	game._close();click_at(game.village_map.position+Vector2(257,40)*3);await process_frame
+	game._close();click_at(game.village_map.get_global_transform()*(Vector2(257,40)*3));await process_frame
 	check(game.current_menu=="shop","physical shop reuses existing store")
 	game._shop_page("animals")
 	check(texts(game.modal_body).contains("0 / 4") and texts(game.modal_body).contains("40 金币"),"chicken shop displays flock capacity and upfront price")
@@ -61,11 +60,11 @@ func run() -> void:
 	check(game.state.chickens==1 and game.state.gold==50 and game.current_menu=="shop","shop purchase refreshes owned chicken count")
 	game.modal_undo_button.pressed.emit();await process_frame
 	check(game.state.chickens==0 and game.state.gold==90 and game.current_menu=="shop","store undo restores purchased chicken and money")
-	game._close();click_at(game.village_map.position+Vector2(50,40)*3);await process_frame
+	game._close();click_at(game.village_map.get_global_transform()*(Vector2(50,40)*3));await process_frame
 	check(game.current_menu=="mailbox","village post office opens existing mailbox")
-	game._close();click_at(game.village_map.position+Vector2(33,160)*3);await process_frame
+	game._close();click_at(game.village_map.get_global_transform()*(Vector2(33,160)*3));await process_frame
 	check(game.current_map=="farm" and game.farm.visible and not game.village_bar.visible,"village exit restores farm scene and action toolbar")
-	before=game.state.to_data();click_at(game.farm.position+Vector2(24,20)*3);await process_frame
+	before=game.state.to_data();click_at(game.farm.get_global_transform()*(Vector2(24,20)*3));await process_frame
 	check(game.state.inventory.wood==3 and game.state.ap==8,"actual forest click chops one tree")
 	game._undo();check(game.state.to_data()==before,"forest click is fully reversible")
 	game.farm.hover_active=true;game.farm.update_hover(Vector2(24,20)*3)

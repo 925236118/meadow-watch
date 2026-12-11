@@ -1,5 +1,5 @@
-extends Control
-## Fixed-camera diorama, drawn at an integer pixel scale.
+﻿extends Control
+## Storybook landscape and live interaction overlay. Positions use shared map units.
 signal plot_clicked(index: int)
 signal tree_clicked(index: int)
 signal place_clicked(place: String)
@@ -12,7 +12,16 @@ var selected: int = -1
 var tool: String = "auto"
 var time: float = 0.0
 var textures: Dictionary = {}
-var pond_bank: StyleBoxTexture
+const LANDSCAPE = preload("res://scenes/farm_landscape.tscn")
+const Builder = preload("res://scripts/builder.gd")
+const ACTOR_SHEETS := {
+	"farmer": preload("res://assets/animal_cast/farmer.png"),
+	"wang": preload("res://assets/animal_cast/wang.png"),
+	"lin": preload("res://assets/animal_cast/lin.png"),
+	"ahe": preload("res://assets/animal_cast/ahe.png"),
+	"mei": preload("res://assets/animal_cast/mei.png")
+}
+const CROP_ART = ["carrot","cabbage","corn","pumpkin","eggplant","wheat","turnip","cucumber"]
 const WALK_POINTS: Array[Vector2] = [Vector2(102,72),Vector2(102,112),Vector2(102,160),Vector2(142,160),Vector2(190,160)]
 var actor_feet: Vector2 = Vector2(102,112)
 var actor_node: int = 1
@@ -25,49 +34,31 @@ var ambient_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var font: Font = preload("res://assets/fonts/NotoSansCJKsc-Regular.otf")
 const SCALE: float = 3.0
 const FARM: Vector2 = Vector2(110,72)
-const SPRITES: String = "res://assets/sprites/"
 const POND: Rect2 = Rect2(12,96,80,64)
+const EVIDENCE: Array[Rect2] = [Rect2(76,136,13,12),Rect2(245,59,13,12),Rect2(211,162,13,12)]
 const MINE: Rect2 = Rect2(244,20,56,56)
 const MAILBOX: Rect2 = Rect2(89,34,15,26)
 const HOME: Rect2=Rect2(102,3,62,65)
-const WoodenHouse=preload("res://scripts/wooden_house.gd")
 const FOREST: Array[Vector2]=[Vector2(8,4),Vector2(41,10),Vector2(8,51),Vector2(44,52)]
 
 func _ready() -> void:
+	var landscape := _landscape_scene().instantiate() as Node2D
+	var ground := landscape.get_node("Ground") as Sprite2D
+	landscape.scale = Vector2(960,552) / ground.texture.get_size()
+	landscape.show_behind_parent = true
+	add_child(landscape)
 	ambient_rng.randomize()
 	mouse_entered.connect(func() -> void: hover_active=true)
 	mouse_exited.connect(func() -> void:
 		hover_active=false;selected=-1;mouse_default_cursor_shape=Control.CURSOR_ARROW
 		hover_info.emit("",Vector2.ZERO,true))
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	for pair: Array in [
-		["grass","Tilesets/ground tiles/New tiles/Grass_tiles_v2.png"],
-		["soil","Tilesets/ground tiles/Old tiles/Tilled_Dirt_v2.png"],
-		["water","Tilesets/ground tiles/Water.png"],
-		["stone_hill","Tilesets/ground tiles/New tiles/Stone_Ground_Hills_Tiles.png"],
-		["water_props","Objects/Water Objects.png"],
-		["trees","Objects/Trees, stumps and bushes.png"],
-		["crops","Objects/Farming Plants.png"],
-		["fences","Tilesets/Building parts/Fences.png"],
-		["coop","Tilesets/Building parts/Animal Structures/Chikcen_Houses.png"],
-		["chicken","Animals/Chicken/chicken default.png"],
-		["rocks","Objects/Mushrooms, Flowers, Stones.png"],
-		["player","Characters/Basic Charakter Spritesheet.png"],
-		["mailbox","Tilesets/Building parts/Mailbox Animation Frames.png"],
-		["house_roof","Tilesets/Building parts/Wooden_House_Roof_Tilset.png"],
-		["house_walls","Tilesets/Building parts/Wooden_House_Walls_Tilset.png"]
-	]: textures[pair[0]] = load(SPRITES+pair[1])
-	pond_bank=StyleBoxTexture.new()
-	pond_bank.texture=textures.grass
-	pond_bank.region_rect=Rect2(0,0,48,48)
-	pond_bank.texture_margin_left=7;pond_bank.texture_margin_right=7
-	pond_bank.texture_margin_top=7;pond_bank.texture_margin_bottom=7
-	pond_bank.draw_center=false
-	_add_buildings()
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	for key in ["tree","stump","evidence","hen","soil","flowers","lamp","glasshouse","mill","monument"] + CROP_ART:
+		textures[key] = load("res://assets/landscape/%s.png" % key)
 
-func _add_buildings() -> void:
-	WoodenHouse.create(self,Vector2(94,3),"Farmhouse")
+func _landscape_scene() -> PackedScene:
+	return LANDSCAPE
 
 func _process(delta: float) -> void:
 	time += delta
@@ -95,140 +86,109 @@ func _advance_actor(delta: float) -> void:
 			actor_walking=false;actor_wait=ambient_rng.randf_range(2.0,4.0)
 		else: actor_next=actor_node+(1 if actor_goal>actor_node else -1)
 
-func sprite(key: String, pos: Vector2, region: Rect2, tint: Color = Color.WHITE, scale_factor: float = SCALE) -> void:
-	draw_texture_rect_region(textures[key], Rect2(pos*SCALE, region.size*scale_factor),region,tint)
+func illustration(key: String, bounds: Rect2, tint := Color.WHITE) -> void:
+	draw_texture_rect(textures[key],Rect2(bounds.position*SCALE,bounds.size*SCALE),false,tint)
 
-func text_at(text: String, pos: Vector2, color: Color = Color("f7edd4"), size: int = 16) -> void:
-	draw_string(font,pos*SCALE+Vector2(1,2),text,HORIZONTAL_ALIGNMENT_LEFT,-1,size,Color("3f573e"))
-	draw_string(font,pos*SCALE,text,HORIZONTAL_ALIGNMENT_LEFT,-1,size,color)
+func draw_person(key: String, feet: Vector2, direction: int, frame: int) -> void:
+	var sheet: Texture2D = ACTOR_SHEETS[key]
+	var cell := sheet.get_size()/4.0
+	# Square cels share a foot anchor at pixel (128, 244).
+	var bounds := Rect2((feet-Vector2(14,26.6875))*SCALE,Vector2(28,28)*SCALE)
+	draw_texture_rect_region(sheet,bounds,Rect2(Vector2(frame,direction)*cell,cell))
+
+func text_at(caption: String, pos: Vector2, color := Color("384e3b"), size: int = 14) -> void:
+	draw_string_outline(font,pos*SCALE,caption,HORIZONTAL_ALIGNMENT_LEFT,-1,size,3,Color("edf0ce"))
+	draw_string(font,pos*SCALE,caption,HORIZONTAL_ALIGNMENT_LEFT,-1,size,color)
+
+func site_decor(site: String, pos: Vector2) -> void:
+	if Builder.has_work(state,site,"flowers"):
+		illustration("flowers",Rect2(pos,Vector2(13,8)))
+	if Builder.has_work(state,site,"lamps"):
+		illustration("lamp",Rect2(pos+Vector2(14,-4),Vector2(8,12)))
 
 func _draw() -> void:
 	if textures.is_empty() or state == null: return
-	draw_rect(Rect2(0,0,960,552),Color("bfd975"))
-	# Grass atlas has a full opaque decorative strip in the last two rows.
-	for y: int in range(12):
-		for x: int in range(20):
-			sprite("grass", Vector2(x*16,y*16),Rect2((x*7+y*3)%4*16,80,16,8 if y==11 else 16))
-	# Paths connect home, cultivated plots, the animal yard and river.
-	for x: int in range(2,19):
-		for y: int in [9,10]:
-			sprite("soil",Vector2(x*16,y*16),Rect2((x%3)*16,80,16,16),Color("f8edcc"))
-	for y: int in range(2,10): sprite("soil",Vector2(94,y*16),Rect2(16,80,16,16))
-	_draw_pond()
-	# Timber cottage assembled from the supplied building tiles.
-	sprite("mailbox",Vector2(83,12),Rect2(0,48,32,48))
+	for i in range(5):
+		var start := Vector2(29+i*10,115+(i*7)%27)*SCALE
+		draw_line(start,start+Vector2(5+i,0)*SCALE,Color(.82,.94,.84,.3+.2*sin(time+i)),1.4,true)
 	var unread: int=state.Village.unread(state)
 	if unread>0:
-		draw_circle(Vector2(97,32)*SCALE,9,Color("b36a51"))
-		text_at(str(unread),Vector2(95,34),Color("fff2c9"),12)
-	sprite("trees",Vector2(167,17),Rect2(48,0,32,32))
-	sprite("trees",Vector2(202,14),Rect2(80,0,32,32))
-	sprite("coop",Vector2(245,95),Rect2(144,80,48,48))
-	var frame: int = int(time*2)%4
-	for i: int in range(state.chickens):
-		sprite("chicken",Vector2(246+i%2*25+sin(time+i)*2,132+i/2*16+cos(time+i)*2),Rect2(frame*16,(i%2)*32,16,16))
-	# A rocky hill with a visible timber-supported entrance, not a loose rock pile.
-	_draw_mine()
-	draw_rect(Rect2(852,15,62,52),Color("6f8372"))
-	draw_rect(Rect2(864,0,12,32),Color("6f8372"))
-	draw_rect(Rect2(895,3,10,24),Color("6f8372"))
-	for x: int in [860,881,902]: draw_rect(Rect2(x,36,9,9),Color("a2b393"))
-	for i: int in range(4):
-		draw_circle(Vector2(870+sin(time+i)*8,14+fmod(time*3+i*5,14)),6+i,Color(0.6,0.65,0.56,0.12))
-	# Border foliage, flowers, fences and a stationary farm keeper.
-	for pos: Vector2 in [Vector2(285,47),Vector2(10,151),Vector2(70,152),Vector2(212,144),Vector2(283,152)]:
-		sprite("trees",pos,Rect2(16,0,32,32))
-	for i: int in range(FOREST.size()):
-		var pos: Vector2=FOREST[i]
-		if state.day>=state.tree_ready_days[i]: sprite("trees",pos,Rect2(16,0,32,32))
-		else:
-			sprite("trees",pos+Vector2(8,16),Rect2(0,96,16,16))
-			text_at("%d天"%(state.tree_ready_days[i]-state.day),pos+Vector2(5,29),Color("eee3b8"),13)
-	for pos: Vector2 in [Vector2(65,88),Vector2(218,69),Vector2(227,153),Vector2(57,146),Vector2(32,88)]:
-		sprite("rocks",pos,Rect2(0,48,16,16))
-	for i: int in range(7):
-		var atlas_x: int=16 if i==0 else (48 if i==6 else 32)
-		sprite("fences",Vector2(105+i*16,139),Rect2(atlas_x,16,16,16))
-	# 24 individually clickable plots, with growth and irrigation indicators.
-	for i: int in range(24):
-		var p: Dictionary = state.plots[i]
-		var pos: Vector2 = FARM+Vector2(i%6*16,i/6*16)
-		if p.tilled:
-			sprite("soil",pos,Rect2(16,16,16,16),Color("c1a887") if state.is_moist(p) else Color.WHITE)
-			draw_rect(Rect2(pos*SCALE+Vector2(3,3),Vector2(42,42)),Color(0.48,0.32,0.18,0.13),false,1)
-		else:
-			draw_rect(Rect2(pos*SCALE+Vector2(3,3),Vector2(42,42)),Color(0.4,0.56,0.22,0.3),false,1)
-		if p.crop >= 0:
-			var crop: Dictionary = state.CROPS[p.crop]
-			var stage: int = mini(4, int(float(p.growth)/state.growth_target(p)*3)+1) if p.growth > 0 else 0
-			if p.get("regrowing",false): stage=mini(4,2+int(float(p.growth)/state.growth_target(p)*2))
-			if p.crop != 2: stage = mini(stage,3)
-			if p.crop==2 and stage>=3:
-				sprite("crops",pos-Vector2(0,16),Rect2(stage*16,0,16,32))
-			else: sprite("crops",pos,Rect2(stage*16,crop.row*16,16,16))
-			if p.growth >= state.growth_target(p):
-				draw_circle(pos*SCALE+Vector2(39,8),3+sin(time*3),Color("fff2a1"))
-			elif state.is_moist(p):
-				draw_circle(pos*SCALE+Vector2(39,39),3,Color("7fc9c5"))
-		if i == selected:
-			draw_rect(Rect2(pos*SCALE,Vector2(48,48)),Color("fff4bd"),false,3)
-	if state.scarecrow:
-		draw_line(Vector2(656,235),Vector2(656,300),Color("815f43"),5)
-		draw_line(Vector2(630,266),Vector2(682,266),Color("815f43"),5)
-		draw_circle(Vector2(656,243),12,Color("eed38f"))
-	var actor_frame: int=int(time*6)%4 if actor_walking else 0
-	sprite("player",actor_feet.round()-Vector2(24,32),Rect2(actor_frame*48,actor_direction*48,48,48))
-	text_at("木材林 · 砍伐",Vector2(13,87),Color("f7edd4"),14)
-	text_at("田园小屋 · 烹饪",Vector2(101,12))
-	text_at("旧矿洞 · 挖矿",Vector2(236,17))
-	text_at("河岸 · 钓鱼",Vector2(22,93))
-	text_at("动物小院 · %d/4 只"%state.chickens,Vector2(234,86))
-	text_at("村口 · 前往村庄 →",Vector2(112,183))
-	if state.weather == "小雨":
-		draw_rect(Rect2(0,0,960,552),Color(0.2,0.38,0.42,0.10))
-		for i: int in range(50):
-			var rain: Vector2 = Vector2((i*83)%960,fmod(time*220+i*43,552))
-			draw_line(rain,rain+Vector2(-4,12),Color(0.78,0.89,0.84,0.4),1)
-
-func _draw_pond() -> void:
-	var inside: Rect2=POND.grow(-5)
-	var water_frame: int=int(time*3)%4
-	# Each tile shares an animation phase, including cropped edge tiles.
-	for y: int in range(4):
-		for x: int in range(5):
-			var pos: Vector2=inside.position+Vector2(x*16,y*16)
-			var width: float=minf(16,inside.end.x-pos.x)
-			var height: float=minf(16,inside.end.y-pos.y)
-			if width>0 and height>0:
-				sprite("water",pos,Rect2(water_frame*16,0,width,height))
-	# Draw the atlas shoreline in local pixels so its seven-pixel bank is scaled 3x.
-	draw_set_transform(Vector2.ZERO,0,Vector2(SCALE,SCALE))
-	draw_style_box(pond_bank,POND)
-	draw_set_transform(Vector2.ZERO)
-	sprite("water_props",Vector2(20,103),Rect2(128,0,16,16))
-	sprite("water_props",Vector2(65,135),Rect2(144,0,16,16))
-	sprite("water_props",Vector2(73,101),Rect2(0,0,16,16))
-
-func _draw_mine() -> void:
-	sprite("stone_hill",MINE.position,Rect2(0,0,48,48))
-	# Pixel-stepped arch lies inside the stone hillside; timber and rails lead to it.
-	var mouth: Vector2=Vector2(258,39)
-	draw_set_transform(Vector2.ZERO,0,Vector2(SCALE,SCALE))
-	draw_rect(Rect2(mouth+Vector2(4,0),Vector2(18,4)),Color("475b52"))
-	draw_rect(Rect2(mouth+Vector2(1,4),Vector2(24,26)),Color("35493f"))
-	draw_rect(Rect2(mouth+Vector2(5,6),Vector2(16,25)),Color("172d29"))
-	draw_rect(Rect2(mouth+Vector2(-1,5),Vector2(4,27)),Color("9e7955"))
-	draw_rect(Rect2(mouth+Vector2(23,5),Vector2(4,27)),Color("9e7955"))
-	draw_rect(Rect2(mouth+Vector2(-2,3),Vector2(30,4)),Color("d0a878"))
-	draw_rect(Rect2(mouth+Vector2(0,4),Vector2(26,1)),Color("e5c99a"))
-	for x: int in [7,19]:
-		draw_rect(Rect2(mouth+Vector2(x,25),Vector2(2,11)),Color("899787"))
-	for y: int in [27,31,35]:
-		draw_rect(Rect2(mouth+Vector2(5,y),Vector2(18,2)),Color("856a50"))
+		draw_circle(Vector2(99,36)*SCALE,7.5,Color("aa6f58"),true,-1,true)
+		draw_string(font,Vector2(97.8,37.5)*SCALE,str(unread),HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("fff1ce"))
 	if state.event=="封锁矿洞":
-		draw_rect(Rect2(mouth+Vector2(-2,16),Vector2(30,5)),Color("dcaf71"))
-		for x: int in range(0,28,8): draw_rect(Rect2(mouth+Vector2(x,16),Vector2(3,5)),Color("a15c4a"))
-	draw_set_transform(Vector2.ZERO)
+		draw_line(Vector2(261,60)*SCALE,Vector2(284,57)*SCALE,Color("bd7359"),5,true)
+	for i: int in range(state.chickens):
+		var hen_pos := Vector2(245+i%2*21+sin(time*.8+i)*2,133+i/2*11+cos(time+i))
+		illustration("hen",Rect2(hen_pos,Vector2(14,13)))
+	for i: int in range(FOREST.size()):
+		var pos := FOREST[i]
+		if state.day>=state.tree_ready_days[i]:
+			illustration("tree",Rect2(pos,Vector2(32,34)))
+		else:
+			illustration("stump",Rect2(pos+Vector2(8,20),Vector2(16,14)))
+			text_at("%d天"%(state.tree_ready_days[i]-state.day),pos+Vector2(10,34))
+	for i: int in range(24):
+		_draw_plot(i)
+	if state.scarecrow:
+		draw_line(Vector2(656,240),Vector2(656,299),Color("917a58"),5,true)
+		draw_line(Vector2(634,261),Vector2(677,264),Color("9f8e6d"),6,true)
+		draw_circle(Vector2(656,243),11,Color("e7c78e"),true,-1,true)
+		draw_line(Vector2(642,238),Vector2(669,238),Color("b49a65"),5,true)
+	site_decor("pond",Vector2(57,153))
+	site_decor("mine",Vector2(282,66))
+	site_decor("coop",Vector2(283,130))
+	site_decor("forest",Vector2(45,77))
+	site_decor("home",Vector2(154,59))
+	draw_person("farmer",actor_feet,actor_direction,int(time*5)%4 if actor_walking else 0)
+	text_at("木材林",Vector2(30,88))
+	text_at("农舍 · 厨房",Vector2(118,69))
+	text_at("旧矿洞",Vector2(267,78))
+	text_at("鱼塘",Vector2(42,164))
+	text_at("鸡舍 · %d/4"%state.chickens,Vector2(260,143))
+	text_at("去村庄 →",Vector2(126,177))
+	for spot: Rect2 in EVIDENCE:
+		illustration("evidence",spot)
+	draw_weather()
+
+func _evidence_at(p: Vector2) -> int:
+	for i in range(EVIDENCE.size()):
+		if EVIDENCE[i].has_point(p): return i
+	return -1
+
+func _draw_plot(i: int) -> void:
+	var p: Dictionary=state.plots[i]
+	var pos := FARM+Vector2(i%6*16,i/6*16)
+	var bounds := Rect2(pos*SCALE+Vector2.ONE,Vector2(46,46))
+	if p.tilled:
+		illustration("soil",Rect2(pos,Vector2(16,16)),Color("c3b8a8") if state.is_moist(p) else Color.WHITE)
+	else:
+		draw_rect(bounds,Color(.45,.57,.33,.22),false,1,true)
+	if p.crop>=0:
+		var progress := clampf(float(p.growth)/state.growth_target(p),0,1)
+		if progress<.45 and not p.get("regrowing",false):
+			var center := (pos+Vector2(8,10))*SCALE
+			draw_line(center,center+Vector2(0,-8),Color("789762"),2,true)
+			draw_set_transform(center+Vector2(-3.2,-7),.45,Vector2(1,.5))
+			draw_circle(Vector2.ZERO,5,Color("85a170"),true,-1,true)
+			draw_set_transform(center+Vector2(3,-9),-.65,Vector2(1,.5))
+			draw_circle(Vector2.ZERO,5,Color("719465"),true,-1,true)
+			draw_set_transform(Vector2.ZERO)
+		else:
+			var side := lerpf(10,17,progress)
+			illustration(CROP_ART[p.crop],Rect2(pos+Vector2(8-side/2,15-side),Vector2.ONE*side))
+		if progress>=1.0:
+			draw_circle((pos+Vector2(13,2))*SCALE,2.5+sin(time*2)*.55,Color("fff0ac"),true,-1,true)
+		elif state.is_moist(p):
+			draw_circle((pos+Vector2(14,14))*SCALE,2.3,Color("9bc8be"),true,-1,true)
+	if selected==i:
+		draw_rect(bounds,Color("fcf1c0"),false,2,true)
+
+func draw_weather() -> void:
+	if state.weather=="小雨":
+		draw_rect(Rect2(0,0,960,552),Color(.2,.38,.42,.08))
+		for i in range(43):
+			var rain := Vector2((i*83)%960,fmod(time*185+i*43,552))
+			draw_line(rain,rain+Vector2(-3,10),Color(.8,.9,.87,.42),1,true)
 
 func _gui_input(e: InputEvent) -> void:
 	if e is InputEventMouseMotion:
@@ -238,7 +198,9 @@ func _gui_input(e: InputEvent) -> void:
 		var p: Vector2 = e.position/SCALE
 		var tile: int = _plot_at(p)
 		var tree: int=_tree_at(p)
-		if tile >= 0: plot_clicked.emit(tile)
+		var lead := _evidence_at(p)
+		if lead>=0: place_clicked.emit("clue_%d"%lead)
+		elif tile >= 0: plot_clicked.emit(tile)
 		elif tree>=0: tree_clicked.emit(tree)
 		elif POND.has_point(p): place_clicked.emit("fish")
 		elif MINE.has_point(p): place_clicked.emit("mine")
@@ -257,7 +219,10 @@ func update_hover(point: Vector2) -> void:
 	var extra: String=""
 	var reason: String=""
 	var tree: int=_tree_at(p)
-	if tree>=0:
+	var lead := _evidence_at(p)
+	if lead>=0:
+		action="investigate";title=["河岸采样瓶","矿洞运单","村口契据"][lead];extra="翻阅此处线索路线与调查条件"
+	elif tree>=0:
 		action="chop";title="木材林 · 砍伐";extra="获得木材 ×3 · 用于升级 / 出售"
 		if state.day<state.tree_ready_days[tree]: reason="正在恢复，第 %d 天可再次砍伐"%state.tree_ready_days[tree]
 	elif selected>=0:

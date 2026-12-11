@@ -57,19 +57,17 @@ func _initialize() -> void:
 		if s.evidence>=20: break
 		s.next_day()
 	check(s.evidence==20 and s.gold>0 and s.missed==0,"ten-day fishing/order/investigation route is viable")
-	check(s.expose(0) and s.outcome=="good_media","20 real collected evidence triggers good ending")
-	before=s.gold;check(not s.sell("fish") and not s.next_day() and s.gold==before,"finished story locks economic and turn actions")
-	for channel: int in [1,2]:
-		s.new_game();s.evidence=20;s.expose(channel)
-		check(s.outcome==["good_media","good_government","neutral"][channel],"exposure channel %d has distinct outcome"%channel)
-	s.new_game();s.gold=7;s.next_day();check(s.outcome=="bad_money","insolvency triggers failure")
+	check(not s.expose(0),"quantity alone cannot establish the case")
+	s.new_game();s.gold=7;s.next_day()
+	check(s.outcome.is_empty() and s.gold==0,"low cash before rent day allows continued play")
 	s.new_game();s.gold=1000
 	for i: int in range(7): s.next_day()
-	check(s.outcome=="bad_orders","five missed orders after tutorial triggers failure")
-	s.new_game();s.gold=10000
-	for i: int in range(25):
-		s.inventory.fish=1;s.deliver(0);s.next_day()
-	check(s.outcome=="bad_time" and s.day==26,"acquisition deadline triggers failure")
+	check(s.outcome.is_empty(),"missing orders does not end the lease")
+	s.day=25;s.gold=s.Campaign.RENT-1
+	check(s.next_day() and s.outcome=="bad_rent" and not s.next_day(),"one coin short at sunset loses the lease")
+	s.new_game();s.day=25;s.gold=s.Campaign.RENT
+	check(s.next_day() and s.gold==0 and s.day==26 and s.campaign.rent_paid,"exact rent is collected before nightly upkeep")
+	check(s.next_day() and s.day==27,"farm remains playable after the lease is secured")
 	# Save/load round trip, rejection of malformed data and RNG continuation.
 	s.new_game();s.act("fish");s.act("investigate",0)
 	check(s.save_game("user://test_save.json"),"save written")

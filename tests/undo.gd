@@ -47,8 +47,8 @@ func _initialize() -> void:
 	check(other.to_data()==initial,"loaded undo restores inventory, order, gold and AP")
 	s.next_day();check(not s.can_undo(),"next day clears undo history")
 	s.act("fish");s.new_game();check(not s.can_undo(),"new game clears undo history")
-	s.act("fish");s.evidence=20;s.expose(0)
-	check(not s.can_undo() and not s.undo(),"final exposure ends undo availability")
+	s.act("fish");s.campaign.rent_paid=true;s.village.chains=["pollution","workers","land"];s.expose(0)
+	check(not s.can_undo() and not s.undo(),"assembly closes the prior undo history")
 	var f: FileAccess=FileAccess.open("user://undo_bad.json",FileAccess.WRITE)
 	var invalid: Dictionary=initial.duplicate(true);invalid.undo_history=[{"label":"bad","state":{}}]
 	f.store_string(JSON.stringify(invalid));f.close()
